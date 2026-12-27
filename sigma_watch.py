@@ -3,11 +3,12 @@
 import json, os, sys, time, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import urlsplit, quote
 
 FEED_URL = "https://sigmacoffee.co.uk/collections/thelibrary.atom"
+REF_URL = "https://prz.io/"  # referral short link base; SIGMA_REF_ID is appended
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "")
-REF_ID = os.environ.get("SIGMA_REF_ID", "").strip()  # optional LoyaltyLion referral ID; unset = no referral
+REF_ID = os.environ.get("SIGMA_REF_ID", "").strip()  # optional referral code (prz.io/<code>); unset = no referral
 STATE = Path(__file__).with_name("seen.json")
 NS = {"a": "http://www.w3.org/2005/Atom"}
 UA = {"User-Agent": "Mozilla/5.0 (compatible; sigma-library-watcher/1.0)"}
@@ -51,23 +52,19 @@ def fetch_entries():
     return entries
 
 
-def with_ref(url):
-    """Add ll_ref_id to a sigmacoffee.co.uk URL, keeping any existing query params."""
-    if not REF_ID:
-        return url
-    parts = urlsplit(url)
-    if not parts.netloc.endswith("sigmacoffee.co.uk"):
-        return url
-    query = [(k, v) for k, v in parse_qsl(parts.query) if k != "ll_ref_id"]
-    query.append(("ll_ref_id", REF_ID))
-    return urlunsplit(parts._replace(query=urlencode(query)))
+def description():
+    """Embed text; adds a prz.io referral link when SIGMA_REF_ID is set."""
+    text = "New in The Library ☕"
+    if REF_ID:
+        text += f"\n[Shop Sigma Coffee]({REF_URL}{quote(REF_ID, safe='')})"
+    return text
 
 
 def post(entry):
     embed = {
         "title": entry["title"][:256],
-        "url": with_ref(entry["url"]),
-        "description": "New in The Library ☕",
+        "url": entry["url"],
+        "description": description(),
     }
     if entry["published"]:
         embed["timestamp"] = entry["published"]
