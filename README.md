@@ -7,7 +7,8 @@ once a day and posts new items to a Discord channel via webhook. Runs on GitHub 
 
 1. Create a Discord webhook (Channel → Edit Channel → Integrations → Webhooks).
 2. Repo **Settings → Secrets and variables → Actions** → add secret `DISCORD_WEBHOOK_URL`.
-3. Repo **Settings → Actions → General → Workflow permissions** → **Read and write permissions**.
+3. Leave **Settings → Actions → General → Workflow permissions** at the default **Read repository
+   contents** — the workflow grants itself `contents: write` for the one job that commits `seen.json`.
 4. **Actions** tab → *Sigma Library watch* → **Run workflow**. The first run records existing
    items in `seen.json` without posting.
 

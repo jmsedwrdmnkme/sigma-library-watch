@@ -1,20 +1,41 @@
 #!/usr/bin/env python3
 """Post new items from Sigma Coffee's 'The Library' Atom feed to a Discord webhook."""
-import json, os, time, urllib.request
+import json, os, sys, time, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import urlsplit
 
 FEED_URL = "https://sigmacoffee.co.uk/collections/thelibrary.atom"
-WEBHOOK = os.environ["DISCORD_WEBHOOK_URL"]
+WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "")
 STATE = Path(__file__).with_name("seen.json")
 NS = {"a": "http://www.w3.org/2005/Atom"}
 UA = {"User-Agent": "Mozilla/5.0 (compatible; sigma-library-watcher/1.0)"}
+MAX_FEED_BYTES = 5_000_000
+WEBHOOK_HOSTS = {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
+
+
+def safe_url(url):
+    """Only pass through https links on the shop's own domain; otherwise link the collection."""
+    parts = urlsplit(url or "")
+    if parts.scheme == "https" and parts.hostname in ("sigmacoffee.co.uk", "www.sigmacoffee.co.uk"):
+        return url
+    return "https://sigmacoffee.co.uk/collections/thelibrary"
+
+
+def check_webhook():
+    parts = urlsplit(WEBHOOK)
+    if not (parts.scheme == "https" and parts.hostname in WEBHOOK_HOSTS
+            and parts.path.startswith("/api/webhooks/")):
+        sys.exit("DISCORD_WEBHOOK_URL is missing or is not a Discord webhook URL.")
 
 
 def fetch_entries():
     req = urllib.request.Request(FEED_URL, headers=UA)
     with urllib.request.urlopen(req, timeout=30) as r:
-        root = ET.fromstring(r.read())
+        data = r.read(MAX_FEED_BYTES + 1)
+    if len(data) > MAX_FEED_BYTES:
+        raise ValueError("Feed response is unexpectedly large; refusing to parse.")
+    root = ET.fromstring(data)
     entries = []
     for e in root.findall("a:entry", NS):
         link = e.find("a:link[@rel='alternate']", NS)
@@ -23,7 +44,7 @@ def fetch_entries():
         entries.append({
             "id": e.findtext("a:id", default="", namespaces=NS),
             "title": e.findtext("a:title", default="(untitled)", namespaces=NS).strip(),
-            "url": link.get("href") if link is not None else FEED_URL,
+            "url": safe_url(link.get("href") if link is not None else None),
             "published": e.findtext("a:published", default=None, namespaces=NS),
         })
     return entries
@@ -37,11 +58,13 @@ def post(entry):
     }
     if entry["published"]:
         embed["timestamp"] = entry["published"]
-    body = json.dumps({"embeds": [embed]}).encode()
+    # allowed_mentions: never let feed text ping @everyone/@here/roles/users
+    body = json.dumps({"embeds": [embed], "allowed_mentions": {"parse": []}}).encode()
     req = urllib.request.Request(
         WEBHOOK, data=body, headers={"Content-Type": "application/json", **UA}
     )
-    urllib.request.urlopen(req, timeout=30)
+    with urllib.request.urlopen(req, timeout=30):
+        pass
 
 
 def save(seen):
@@ -49,6 +72,7 @@ def save(seen):
 
 
 def main():
+    check_webhook()
     entries = fetch_entries()
     print(f"Feed contains {len(entries)} items.")
 
