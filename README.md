@@ -3,6 +3,9 @@
 Checks Sigma Coffee's [The Library](https://sigmacoffee.co.uk/collections/thelibrary) Atom feed
 once a day and posts new items to a Discord channel via webhook. Runs on GitHub Actions.
 
+Each post links to the product and shows its image, a short excerpt of the description, the price
+("from £x" when sizes differ) and the available options, whenever the feed includes them.
+
 ## Setup
 
 1. Create a Discord webhook (Channel → Edit Channel → Integrations → Webhooks).
