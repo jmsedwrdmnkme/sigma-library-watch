@@ -6,6 +6,8 @@ once a day and posts new items to a Discord channel via webhook. Runs on GitHub 
 Each post links to the product and shows its image, a short excerpt of the description, the price
 ("from £x" when sizes differ) and the available options, whenever the feed includes them.
 
+![Example Discord posts](docs/preview.png)
+
 ## Setup
 
 1. Create a Discord webhook (Channel → Edit Channel → Integrations → Webhooks).
