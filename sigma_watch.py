@@ -73,9 +73,39 @@ def parse_summary(html):
     except Exception:
         return None, ""
     text = re.sub(r"\s+", " ", "".join(parser.text)).strip()
+    return parser.image, format_excerpt(text)
+
+
+# Shopify puts "Vendor: … Type: … Price: 16.95" before the product description; it repeats the
+# title and Price field, so drop it. Only matched at the very start, so other text is untouched.
+FEED_HEADER = re.compile(r"^(?:Vendor:.{0,120}?)?(?:Type:.{0,120}?)?Price:\s*[\d.,]+\s*")
+# Labels Sigma uses in descriptions; bolded, and the "Tastes Like" / "DETAILS" sections start new lines.
+LABELS = ("Tastes Like", "Producer", "Farm", "Region", "Varietal", "Variety", "Process",
+          "Processing", "Altitude", "Elevation", "Harvest", "Importer", "Origin")
+LABEL_RE = re.compile(r"\s*\b(" + "|".join(LABELS) + r"):\s*")
+MARKDOWN = re.compile(r"([\\*_~`|>\[\]])")
+
+
+def format_excerpt(text):
+    """Turn the summary's plain text into a short, readable Discord excerpt."""
+    text = FEED_HEADER.sub("", text, count=1)
     if len(text) > EXCERPT_CHARS:
         text = text[:EXCERPT_CHARS].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
-    return parser.image, text
+    text = MARKDOWN.sub(r"\\\1", text)  # feed text can't add its own formatting or links
+
+    head, sep, details = text.partition(" DETAILS ")
+    if not sep and head.endswith(" DETAILS"):
+        head = head[: -len(" DETAILS")]
+
+    def label(m, joiner):
+        return f"{joiner}**{m.group(1)}:** "
+
+    head = LABEL_RE.sub(lambda m: label(m, "\n"), head).strip()
+    if details:
+        details = LABEL_RE.sub(lambda m: label(m, " · "), details).strip()
+        details = details.removeprefix("· ").strip()
+        head += "\n" + details
+    return head
 
 
 def format_price(amount, currency):
