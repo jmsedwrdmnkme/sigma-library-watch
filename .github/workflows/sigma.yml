@@ -21,6 +21,7 @@ jobs:
         run: python3 sigma_watch.py
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SIGMA_REF_ID: ${{ secrets.SIGMA_REF_ID }}   # optional; empty if the secret isn't set
 
       - name: Save state
         if: always()        # keep progress even if a post failed partway through
