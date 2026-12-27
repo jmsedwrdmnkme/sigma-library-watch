@@ -12,8 +12,10 @@ once a day and posts new items to a Discord channel via webhook. Runs on GitHub 
 4. **Actions** tab → *Sigma Library watch* → **Run workflow**. The first run records existing
    items in `seen.json` without posting.
 
-Optional: add a secret `SIGMA_REF_ID` (your LoyaltyLion referral ID, the `ll_ref_id` value from
-your referral link) to append `?ll_ref_id=…` to posted links. If it's unset, links are posted as-is.
+Optional: add a secret `SIGMA_REF_ID` (the code after the last `/` in your referral link, e.g.
+`24BD94juE` for `https://prz.io/24BD94juE`) to add a "Shop Sigma Coffee" link to
+`https://prz.io/<SIGMA_REF_ID>` in each post. Product links are always posted as-is. If it's unset,
+the referral link is left out.
 
 After that it runs daily at 09:00 UTC (edit the `cron` line in `.github/workflows/sigma.yml` to change).
 
