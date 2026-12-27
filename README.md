@@ -1,1 +1,22 @@
 # sigma-library-watch
+
+Checks Sigma Coffee's [The Library](https://sigmacoffee.co.uk/collections/thelibrary) Atom feed
+once a day and posts new items to a Discord channel via webhook. Runs on GitHub Actions.
+
+## Setup
+
+1. Create a Discord webhook (Channel → Edit Channel → Integrations → Webhooks).
+2. Repo **Settings → Secrets and variables → Actions** → add secret `DISCORD_WEBHOOK_URL`.
+3. Repo **Settings → Actions → General → Workflow permissions** → **Read and write permissions**.
+4. **Actions** tab → *Sigma Library watch* → **Run workflow**. The first run records existing
+   items in `seen.json` without posting.
+
+After that it runs daily at 09:00 UTC (edit the `cron` line in `.github/workflows/sigma.yml` to change).
+
+## Run locally
+
+```sh
+DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/…' python3 sigma_watch.py
+```
+
+Delete `seen.json` to reset; the next run re-seeds without posting.

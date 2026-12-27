@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Post new items from Sigma Coffee's 'The Library' Atom feed to a Discord webhook."""
+import json, os, time, urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+FEED_URL = "https://sigmacoffee.co.uk/collections/thelibrary.atom"
+WEBHOOK = os.environ["DISCORD_WEBHOOK_URL"]
+STATE = Path(__file__).with_name("seen.json")
+NS = {"a": "http://www.w3.org/2005/Atom"}
+UA = {"User-Agent": "Mozilla/5.0 (compatible; sigma-library-watcher/1.0)"}
+
+
+def fetch_entries():
+    req = urllib.request.Request(FEED_URL, headers=UA)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        root = ET.fromstring(r.read())
+    entries = []
+    for e in root.findall("a:entry", NS):
+        link = e.find("a:link[@rel='alternate']", NS)
+        if link is None:
+            link = e.find("a:link", NS)
+        entries.append({
+            "id": e.findtext("a:id", default="", namespaces=NS),
+            "title": e.findtext("a:title", default="(untitled)", namespaces=NS).strip(),
+            "url": link.get("href") if link is not None else FEED_URL,
+            "published": e.findtext("a:published", default=None, namespaces=NS),
+        })
+    return entries
+
+
+def post(entry):
+    embed = {
+        "title": entry["title"][:256],
+        "url": entry["url"],
+        "description": "New in The Library ☕",
+    }
+    if entry["published"]:
+        embed["timestamp"] = entry["published"]
+    body = json.dumps({"embeds": [embed]}).encode()
+    req = urllib.request.Request(
+        WEBHOOK, data=body, headers={"Content-Type": "application/json", **UA}
+    )
+    urllib.request.urlopen(req, timeout=30)
+
+
+def save(seen):
+    STATE.write_text(json.dumps(sorted(seen), indent=1) + "\n")
+
+
+def main():
+    entries = fetch_entries()
+    print(f"Feed contains {len(entries)} items.")
+
+    if not STATE.exists():
+        save({e["id"] for e in entries})
+        print("First run: recorded existing items without posting.")
+        return
+
+    seen = set(json.loads(STATE.read_text()))
+    new = [e for e in entries if e["id"] not in seen]
+    print(f"{len(new)} new item(s).")
+
+    for e in reversed(new):  # oldest first
+        post(e)
+        seen.add(e["id"])
+        save(seen)           # save after each post, so a failure doesn't cause reposts
+        print("Posted:", e["title"])
+        time.sleep(2)        # stay well under Discord's webhook rate limit
+
+
+if __name__ == "__main__":
+    main()

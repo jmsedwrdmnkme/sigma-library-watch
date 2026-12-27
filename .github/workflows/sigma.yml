@@ -1,0 +1,34 @@
+name: Sigma Library watch
+
+on:
+  schedule:
+    - cron: "0 9 * * *"   # daily at 09:00 UTC
+  workflow_dispatch:        # adds a manual "Run workflow" button
+
+permissions:
+  contents: write           # lets the job commit seen.json
+
+concurrency:
+  group: sigma-watch        # never run two copies at once
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check feed and post new items
+        run: python3 sigma_watch.py
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+
+      - name: Save state
+        if: always()        # keep progress even if a post failed partway through
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add seen.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update seen items"
+            git push
+          fi
