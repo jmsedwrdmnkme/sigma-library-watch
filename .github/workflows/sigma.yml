@@ -5,17 +5,21 @@ on:
     - cron: "0 9 * * *"   # daily at 09:00 UTC
   workflow_dispatch:        # adds a manual "Run workflow" button
 
-permissions:
-  contents: write           # lets the job commit seen.json
+permissions: {}             # deny everything by default; the job opts in below
 
 concurrency:
   group: sigma-watch        # never run two copies at once
+  cancel-in-progress: false
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write       # lets the job commit seen.json
     steps:
-      - uses: actions/checkout@v7
+      # Pinned to a full commit SHA (tag can be moved); Dependabot keeps it current.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check feed and post new items
         run: python3 sigma_watch.py
@@ -31,5 +35,6 @@ jobs:
           git add seen.json
           if ! git diff --cached --quiet; then
             git commit -m "Update seen items"
+            git pull --rebase   # in case main moved while the job ran
             git push
           fi
