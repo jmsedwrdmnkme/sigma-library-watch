@@ -89,7 +89,8 @@ FEED_HEADER = re.compile(r"^(?:Vendor:.{0,120}?)?(?:Type:.{0,120}?)?Price:\s*[\d
 LABELS = ("Tastes Like", "Producer", "Farm", "Region", "Varietal", "Variety", "Process",
           "Processing", "Altitude", "Elevation", "Harvest", "Importer", "Origin")
 LABEL_RE = re.compile(r"\s*\b(" + "|".join(LABELS) + r"):\s*")
-MARKDOWN = re.compile(r"([\\*_~`|>\[\]])")
+# A lone "|" is harmless and Discord shows its backslash in link text, so only escape "||" (spoilers).
+MARKDOWN = re.compile(r"([\\*_~`>\[\]]|\|(?=\|)|(?<=\|)\|)")
 
 
 def format_excerpt(text):
