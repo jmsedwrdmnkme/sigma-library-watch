@@ -2,7 +2,6 @@
 """Post new items from Sigma Coffee's 'The Library' Atom feed to a Discord webhook."""
 import json, os, re, sys, time, urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from pathlib import Path
@@ -18,7 +17,8 @@ UA = {"User-Agent": "Mozilla/5.0 (compatible; sigma-library-watcher/1.0)"}
 MAX_FEED_BYTES = 5_000_000
 WEBHOOK_HOSTS = {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
 IMAGE_HOSTS = {"cdn.shopify.com", "sigmacoffee.co.uk", "www.sigmacoffee.co.uk"}
-EXCERPT_CHARS = 300
+EXCERPT_CHARS = 300      # normal excerpt length
+MIN_EXCERPT_CHARS = 120  # shortest we'll trim excerpts to when fitting more items in a message
 # Discord message components: https://docs.discord.com/developers/components/reference
 SECTION, TEXT, THUMBNAIL, CONTAINER, COLLAPSIBLE = 9, 10, 11, 17, 24
 IS_COMPONENTS_V2 = 1 << 15
@@ -79,7 +79,7 @@ def parse_summary(html):
     except Exception:
         return None, ""
     text = re.sub(r"\s+", " ", "".join(parser.text)).strip()
-    return parser.image, format_excerpt(text)
+    return parser.image, text
 
 
 # Shopify puts "Vendor: … Type: … Price: 16.95" before the product description; it repeats the
@@ -93,11 +93,11 @@ LABEL_RE = re.compile(r"\s*\b(" + "|".join(LABELS) + r"):\s*")
 MARKDOWN = re.compile(r"([\\*_~`>\[\]]|\|(?=\|)|(?<=\|)\|)")
 
 
-def format_excerpt(text):
+def format_excerpt(text, limit=EXCERPT_CHARS):
     """Turn the summary's plain text into a short, readable Discord excerpt."""
     text = FEED_HEADER.sub("", text, count=1)
-    if len(text) > EXCERPT_CHARS:
-        text = text[:EXCERPT_CHARS].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
     text = MARKDOWN.sub(r"\\\1", text)  # feed text can't add its own formatting or links
 
     head, sep, details = text.partition(" DETAILS ")
@@ -162,15 +162,14 @@ def fetch_entries():
         link = e.find("a:link[@rel='alternate']", NS)
         if link is None:
             link = e.find("a:link", NS)
-        image, excerpt = parse_summary(e.findtext("a:summary", default="", namespaces=NS))
+        image, summary = parse_summary(e.findtext("a:summary", default="", namespaces=NS))
         price, options = parse_variants(e)
         entries.append({
             "id": e.findtext("a:id", default="", namespaces=NS),
             "title": e.findtext("a:title", default="", namespaces=NS).strip() or "(untitled)",
             "url": safe_url(link.get("href") if link is not None else None),
-            "published": e.findtext("a:published", default=None, namespaces=NS),
             "image": image,
-            "excerpt": excerpt,
+            "summary": summary,
             "price": price,
             "options": options,
         })
@@ -185,27 +184,26 @@ def escape(text):
     return MARKDOWN.sub(r"\\\1", text)
 
 
-def item_text(entry):
-    """Markdown shown when an item is expanded."""
-    url = quote(entry["url"], safe=":/?&=#%+,;@~")  # escape brackets etc. that would end the link early
-    parts = [f"**[{escape(clip(entry['title'], 256))}]({url})**"]
-    if entry["excerpt"]:
-        parts.append(entry["excerpt"])
-    if entry["price"]:
-        parts.append(f"**Price:** {entry['price']}")
+def item_text(entry, limit):
+    """Markdown shown when an item is expanded; the title and price are already on its row."""
+    parts = []
+    excerpt = format_excerpt(entry["summary"], limit)
+    if excerpt:
+        parts.append(excerpt)
     if entry["options"]:
         parts.append(f"**Options:** {escape(clip(' · '.join(entry['options']), 500))}")
-    if entry["published"]:
-        try:
-            parts.append(f"-# Published <t:{int(datetime.fromisoformat(entry['published']).timestamp())}:D>")
-        except ValueError:
-            pass
+    url = quote(entry["url"], safe=":/?&=#%+,;@~")  # escape brackets etc. that would end the link early
+    parts.append(f"[View product]({url})")
     return "\n".join(parts)
 
 
-def build_item(entry):
+def fits(entries, limit):
+    return sum(len(item_text(e, limit)) for e in entries) <= MAX_TEXT_CHARS
+
+
+def build_item(entry, limit):
     """One collapsed row: title and price, expanding to the full details."""
-    body = {"type": TEXT, "content": item_text(entry)}
+    body = {"type": TEXT, "content": item_text(entry, limit)}
     if entry["image"]:
         body = {"type": SECTION, "components": [body],
                 "accessory": {"type": THUMBNAIL, "media": {"url": entry["image"]}}}
@@ -216,20 +214,21 @@ def build_item(entry):
 
 
 def batches(entries):
-    """Split entries into groups that each fit in one Discord message."""
-    batch, size = [], 0
+    """Split entries into groups that each fit in one Discord message, trimming excerpts if needed."""
+    batch = []
     for e in entries:
-        length = len(item_text(e))
-        if batch and (len(batch) == MAX_ITEMS or size + length > MAX_TEXT_CHARS):
+        if batch and (len(batch) == MAX_ITEMS or not fits(batch + [e], MIN_EXCERPT_CHARS)):
             yield batch
-            batch, size = [], 0
+            batch = []
         batch.append(e)
-        size += length
     if batch:
         yield batch
 
 
 def build_message(entries):
+    # Longest excerpt length at which the whole batch fits
+    limit = next((n for n in range(EXCERPT_CHARS, MIN_EXCERPT_CHARS, -10) if fits(entries, n)),
+                 MIN_EXCERPT_CHARS)
     count = f"{len(entries)} new item{'' if len(entries) == 1 else 's'}"
     heading = f"**{count} in The Library ☕**"
     if REF_ID:
@@ -238,7 +237,7 @@ def build_message(entries):
         "flags": IS_COMPONENTS_V2,
         "components": [{"type": CONTAINER, "components": [
             {"type": TEXT, "content": heading},
-            {"type": COLLAPSIBLE, "items": [build_item(e) for e in entries]},
+            {"type": COLLAPSIBLE, "items": [build_item(e, limit) for e in entries]},
         ]}],
         # never let feed text ping @everyone/@here/roles/users
         "allowed_mentions": {"parse": []},

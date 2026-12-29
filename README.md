@@ -5,8 +5,8 @@ once a day and posts new items to a Discord channel via webhook. Runs on GitHub 
 
 New items are grouped into one message, with a collapsed row per item showing its title and price
 ("from £x" when sizes differ). Click a row to expand it: a link to the product, its image, a short
-excerpt of the description and the available options, whenever the feed includes them. Around
-six items fit in one message (Discord limits the text per message); any more go into another.
+excerpt of the description and the available options, whenever the feed includes them. A message
+holds up to 10 items, with excerpts shortened to fit Discord's text limit; any more go into another.
 
 <p align="center">
   <img src="docs/preview.png" alt="Example Discord post">
