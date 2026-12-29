@@ -2,10 +2,11 @@
 """Post new items from Sigma Coffee's 'The Library' Atom feed to a Discord webhook."""
 import json, os, re, sys, time, urllib.request
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit, quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 FEED_URL = "https://sigmacoffee.co.uk/collections/thelibrary.atom"
 REF_URL = "https://prz.io/"  # referral short link base; SIGMA_REF_ID is appended
@@ -18,6 +19,11 @@ MAX_FEED_BYTES = 5_000_000
 WEBHOOK_HOSTS = {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
 IMAGE_HOSTS = {"cdn.shopify.com", "sigmacoffee.co.uk", "www.sigmacoffee.co.uk"}
 EXCERPT_CHARS = 300
+# Discord message components: https://docs.discord.com/developers/components/reference
+SECTION, TEXT, THUMBNAIL, CONTAINER, COLLAPSIBLE = 9, 10, 11, 17, 24
+IS_COMPONENTS_V2 = 1 << 15
+MAX_ITEMS = 10          # items per Collapsible (also keeps us under 40 components per message)
+MAX_TEXT_CHARS = 3800   # Discord allows 4000 characters of text per message; leaves room for the heading
 CURRENCY = {"GBP": "£", "EUR": "€", "USD": "$"}
 
 
@@ -159,7 +165,7 @@ def fetch_entries():
         price, options = parse_variants(e)
         entries.append({
             "id": e.findtext("a:id", default="", namespaces=NS),
-            "title": e.findtext("a:title", default="(untitled)", namespaces=NS).strip(),
+            "title": e.findtext("a:title", default="", namespaces=NS).strip() or "(untitled)",
             "url": safe_url(link.get("href") if link is not None else None),
             "published": e.findtext("a:published", default=None, namespaces=NS),
             "image": image,
@@ -170,37 +176,85 @@ def fetch_entries():
     return entries
 
 
-def description(entry):
-    """Embed text: headline, description excerpt, and a prz.io referral link if SIGMA_REF_ID is set."""
-    text = "New in The Library ☕"
+def clip(text, limit):
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def escape(text):
+    return MARKDOWN.sub(r"\\\1", text)
+
+
+def item_text(entry):
+    """Markdown shown when an item is expanded."""
+    url = quote(entry["url"], safe=":/?&=#%+,;@~")  # escape brackets etc. that would end the link early
+    parts = [f"**[{escape(clip(entry['title'], 256))}]({url})**"]
     if entry["excerpt"]:
-        text += f"\n\n{entry['excerpt']}"
-    if REF_ID:
-        text += f"\n[Shop Sigma Coffee]({REF_URL}{quote(REF_ID, safe='')})"
-    return text
-
-
-def post(entry):
-    embed = {
-        "title": entry["title"][:256],
-        "url": entry["url"],
-        "description": description(entry)[:4096],
-    }
-    if entry["image"]:
-        embed["thumbnail"] = {"url": entry["image"]}
-    fields = []
+        parts.append(entry["excerpt"])
     if entry["price"]:
-        fields.append({"name": "Price", "value": entry["price"][:1024], "inline": True})
+        parts.append(f"**Price:** {entry['price']}")
     if entry["options"]:
-        fields.append({"name": "Options", "value": "\n".join(entry["options"])[:1024], "inline": True})
-    if fields:
-        embed["fields"] = fields
+        parts.append(f"**Options:** {escape(clip(' · '.join(entry['options']), 500))}")
     if entry["published"]:
-        embed["timestamp"] = entry["published"]
-    # allowed_mentions: never let feed text ping @everyone/@here/roles/users
-    body = json.dumps({"embeds": [embed], "allowed_mentions": {"parse": []}}).encode()
+        try:
+            parts.append(f"-# Published <t:{int(datetime.fromisoformat(entry['published']).timestamp())}:D>")
+        except ValueError:
+            pass
+    return "\n".join(parts)
+
+
+def build_item(entry):
+    """One collapsed row: title and price, expanding to the full details."""
+    body = {"type": TEXT, "content": item_text(entry)}
+    if entry["image"]:
+        body = {"type": SECTION, "components": [body],
+                "accessory": {"type": THUMBNAIL, "media": {"url": entry["image"]}}}
+    item = {"label": clip(entry["title"], 100), "components": [body]}
+    if entry["price"]:
+        item["description"] = clip(entry["price"], 100)
+    return item
+
+
+def batches(entries):
+    """Split entries into groups that each fit in one Discord message."""
+    batch, size = [], 0
+    for e in entries:
+        length = len(item_text(e))
+        if batch and (len(batch) == MAX_ITEMS or size + length > MAX_TEXT_CHARS):
+            yield batch
+            batch, size = [], 0
+        batch.append(e)
+        size += length
+    if batch:
+        yield batch
+
+
+def build_message(entries):
+    count = f"{len(entries)} new item{'' if len(entries) == 1 else 's'}"
+    heading = f"**{count} in The Library ☕**"
+    if REF_ID:
+        heading += f"\n[Shop Sigma Coffee]({REF_URL}{quote(REF_ID, safe='')})"
+    return {
+        "flags": IS_COMPONENTS_V2,
+        "components": [{"type": CONTAINER, "components": [
+            {"type": TEXT, "content": heading},
+            {"type": COLLAPSIBLE, "items": [build_item(e) for e in entries]},
+        ]}],
+        # never let feed text ping @everyone/@here/roles/users
+        "allowed_mentions": {"parse": []},
+    }
+
+
+def post_url():
+    """Webhook URL with with_components=true, without which Discord ignores the components."""
+    parts = urlsplit(WEBHOOK)
+    query = dict(parse_qsl(parts.query)) | {"with_components": "true"}
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def post(entries):
     req = urllib.request.Request(
-        WEBHOOK, data=body, headers={"Content-Type": "application/json", **UA}
+        post_url(), data=json.dumps(build_message(entries)).encode(),
+        headers={"Content-Type": "application/json", **UA},
     )
     with urllib.request.urlopen(req, timeout=30):
         pass
@@ -224,11 +278,12 @@ def main():
     new = [e for e in entries if e["id"] not in seen]
     print(f"{len(new)} new item(s).")
 
-    for e in reversed(new):  # oldest first
-        post(e)
-        seen.add(e["id"])
-        save(seen)           # save after each post, so a failure doesn't cause reposts
-        print("Posted:", e["title"])
+    for batch in batches(new[::-1]):  # oldest first; usually everything fits in one message
+        post(batch)
+        seen.update(e["id"] for e in batch)
+        save(seen)           # save after each message, so a failure doesn't cause reposts
+        for e in batch:
+            print("Posted:", e["title"])
         time.sleep(2)        # stay well under Discord's webhook rate limit
 
 

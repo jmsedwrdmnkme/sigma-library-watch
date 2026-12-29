@@ -3,8 +3,10 @@
 Checks Sigma Coffee's [The Library](https://sigmacoffee.co.uk/collections/thelibrary) Atom feed
 once a day and posts new items to a Discord channel via webhook. Runs on GitHub Actions.
 
-Each post links to the product and shows its image, a short excerpt of the description, the price
-("from £x" when sizes differ) and the available options, whenever the feed includes them.
+New items are grouped into one message, with a collapsed row per item showing its title and price
+("from £x" when sizes differ). Click a row to expand it: a link to the product, its image, a short
+excerpt of the description and the available options, whenever the feed includes them. Around
+six items fit in one message (Discord limits the text per message); any more go into another.
 
 <p align="center">
   <img src="docs/preview.png" alt="Example Discord post">
@@ -21,7 +23,7 @@ Each post links to the product and shows its image, a short excerpt of the descr
 
 Optional: add a secret `SIGMA_REF_ID` (the code after the last `/` in your referral link, e.g.
 `24BD94juE` for `https://prz.io/24BD94juE`) to add a "Shop Sigma Coffee" link to
-`https://prz.io/<SIGMA_REF_ID>` in each post. Product links are always posted as-is. If it's unset,
+`https://prz.io/<SIGMA_REF_ID>` in each message. Product links are always posted as-is. If it's unset,
 the referral link is left out.
 
 After that it runs daily at 09:00 UTC (edit the `cron` line in `.github/workflows/sigma.yml` to change).
